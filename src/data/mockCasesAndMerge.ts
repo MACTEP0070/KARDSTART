@@ -9,6 +9,7 @@ export interface PlayerCard {
   rarity: CardRarity
   power: number
   art: string
+  inSquad?: boolean
 }
 
 export interface RarityChance {

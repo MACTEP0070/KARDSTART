@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
-import { auctionRanks, mockAuctionInventory, mockCompletedAuction, mockFusionNeed } from '../data/mockAuction'
+import { auctionRanks, mockCompletedAuction, mockFusionNeed } from '../data/mockAuction'
 import type { AuctionCard, AuctionListing, AuctionRank } from '../data/mockAuction'
 import { useCountdown } from '../hooks/useCountdown'
 import { Icon } from './Icons'
+import { CardArtwork } from './CardArtwork'
 
 type AuctionTab = 'buy' | 'mine' | 'bids'
 
 interface AuctionScreenProps {
   balanceUsd: number
   initialListings: AuctionListing[]
+  initialInventory: AuctionCard[]
   onBack: () => void
-  onSpendBalance: (amount: number) => Promise<boolean>
   onPlaceBid: (id: string, bidAmount: number) => Promise<boolean>
+  onBuyout: (id: string, amount: number) => Promise<boolean>
+  onRemoveLot: (id: string) => Promise<boolean>
+  onCreateLot: (card: AuctionCard, startPrice: number, buyoutPrice: number | null) => Promise<AuctionListing | null>
   onToast: (message: string) => void
 }
 
@@ -50,9 +54,10 @@ function LotCard({
     <article className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#191522] shadow-[0_8px_24px_rgba(0,0,0,0.2)]">
       <div className="flex gap-3 p-3">
         <div className={`relative flex h-[116px] w-[92px] shrink-0 items-center justify-center overflow-hidden rounded-xl border border-amber-200/20 bg-gradient-to-br ${lot.art}`}>
+          <CardArtwork archetype={lot.type} className="absolute inset-0 size-full" name={lot.name} rarity={lot.rarity} />
           <div className="absolute inset-1 rounded-lg border border-amber-100/20" />
           <span className="absolute left-2 top-1.5 font-display text-[11px] font-extrabold text-amber-100 drop-shadow">{['', '', '', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][lot.rank]}</span>
-          <Icon name="auction" className="size-10 text-white/75 drop-shadow-[0_3px_8px_rgba(0,0,0,0.7)]" />
+          <Icon name="auction" className="absolute bottom-2 right-2 size-4 text-white/75 drop-shadow-[0_3px_8px_rgba(0,0,0,0.7)]" />
           <span className="absolute bottom-1.5 rounded-full bg-black/35 px-2 py-0.5 text-[8px] font-bold uppercase tracking-wider text-white/80">{lot.type}</span>
         </div>
         <div className="min-w-0 flex-1">
@@ -102,7 +107,7 @@ function SellLotModal({
 }: {
   inventory: AuctionCard[]
   onClose: () => void
-  onCreate: (card: AuctionCard, bid: number, buyout: number | null) => void
+  onCreate: (card: AuctionCard, bid: number, buyout: number | null) => Promise<void>
 }) {
   const [selectedId, setSelectedId] = useState(inventory[0]?.id ?? '')
   const [bidValue, setBidValue] = useState('0.25')
@@ -110,7 +115,7 @@ function SellLotModal({
   const [error, setError] = useState('')
   const selectedCard = inventory.find((card) => card.id === selectedId)
 
-  function submit(event: React.FormEvent<HTMLFormElement>) {
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const bid = Number(bidValue)
     const buyout = buyoutValue.trim() ? Number(buyoutValue) : null
@@ -122,7 +127,7 @@ function SellLotModal({
       setError('Укажи ставку больше нуля, а выкуп — выше ставки.')
       return
     }
-    onCreate(selectedCard, bid, buyout)
+    await onCreate(selectedCard, bid, buyout)
   }
 
   return (
@@ -140,6 +145,17 @@ function SellLotModal({
                 {inventory.map((card) => <option key={card.id} value={card.id}>{card.name} • ранг {['', '', '', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][card.rank]}</option>)}
               </select>
             </label>
+            {selectedCard && (
+              <div className="mb-3 flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-2">
+                <div className="size-14 overflow-hidden rounded-lg">
+                  <CardArtwork archetype={selectedCard.type} className="size-full" name={selectedCard.name} rarity={selectedCard.rarity} />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-[10px] font-extrabold text-white">{selectedCard.name}</p>
+                  <p className="mt-1 text-[8px] text-slate-400">Ранг {selectedCard.rank} · {selectedCard.rarity}</p>
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2.5">
               <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Стартовая ставка ($)
                 <input className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#100d18] px-3 py-3 text-sm text-white outline-none focus:border-amber-300/40" min="0.01" onChange={(event) => setBidValue(event.target.value)} step="0.01" type="number" value={bidValue} />
@@ -159,11 +175,21 @@ function SellLotModal({
   )
 }
 
-export function AuctionScreen({ balanceUsd, initialListings, onBack, onSpendBalance, onPlaceBid, onToast }: AuctionScreenProps) {
+export function AuctionScreen({
+  balanceUsd,
+  initialListings,
+  initialInventory,
+  onBack,
+  onPlaceBid,
+  onBuyout,
+  onRemoveLot,
+  onCreateLot,
+  onToast,
+}: AuctionScreenProps) {
   const [tab, setTab] = useState<AuctionTab>('buy')
   const [rank, setRank] = useState<AuctionRank | 'all'>('all')
   const [listings, setListings] = useState(initialListings)
-  const [inventory, setInventory] = useState(mockAuctionInventory)
+  const [inventory, setInventory] = useState(initialInventory)
   const [showSellModal, setShowSellModal] = useState(false)
   const [showCompleted, setShowCompleted] = useState(false)
   const [fusionFilter, setFusionFilter] = useState(false)
@@ -171,6 +197,7 @@ export function AuctionScreen({ balanceUsd, initialListings, onBack, onSpendBala
   const [purchased, setPurchased] = useState<string[]>([])
 
   useEffect(() => setListings(initialListings), [initialListings])
+  useEffect(() => setInventory(initialInventory), [initialInventory])
 
   const phrase = {
     buy: 'Ищешь силу? Лучшие карты не ждут.',
@@ -191,6 +218,9 @@ export function AuctionScreen({ balanceUsd, initialListings, onBack, onSpendBala
   const bidTotal = listings.filter((lot) => bids.includes(lot.id) && !purchased.includes(lot.id)).reduce((total, lot) => total + lot.currentBid, 0)
   const ownLotCount = listings.filter((lot) => lot.isMine).length
   const listTitle = showCompleted ? 'ЗАВЕРШЁННЫЕ ЛОТЫ' : tabLabels[tab]
+  const availableInventory = inventory.filter(
+    (card) => !listings.some((lot) => lot.isMine && lot.cardId === card.id),
+  )
 
   async function placeBid(id: string) {
     const lot = listings.find((item) => item.id === id)
@@ -205,38 +235,51 @@ export function AuctionScreen({ balanceUsd, initialListings, onBack, onSpendBala
   async function buyoutLot(id: string) {
     const lot = listings.find((item) => item.id === id)
     if (!lot?.buyout) return
-    if (balanceUsd < lot.buyout) {
+    const balanceRequired = lot.leader === 'ХАРОН.' ? Math.max(0, lot.buyout - lot.currentBid) : lot.buyout
+    if (balanceUsd < balanceRequired) {
       onToast('Недостаточно средств для выкупа')
       return
     }
-    if (!(await onSpendBalance(lot.buyout))) return
+    if (!(await onBuyout(lot.id, lot.buyout))) return
     setPurchased((current) => [...current, id])
     setBids((current) => current.filter((bidId) => bidId !== id))
-    setInventory((current) => [...current, { id: `bought-${lot.id}`, name: lot.name, type: lot.type, rank: lot.rank, rarity: lot.rarity, rarityScore: lot.rarityScore, art: lot.art }])
+    setListings((current) => current.filter((item) => item.id !== lot.id))
+    setInventory((current) => current.some((card) => card.id === lot.cardId)
+      ? current
+      : [{
+          id: lot.cardId ?? `bought-${lot.id}`,
+          name: lot.name,
+          type: lot.type,
+          rank: lot.rank,
+          rarity: lot.rarity,
+          rarityScore: lot.rarityScore,
+          art: lot.art,
+        }, ...current])
     onToast(`${lot.name} куплен за ${formatPrice(lot.buyout)}`)
   }
 
-  function removeLot(id: string) {
+  async function removeLot(id: string) {
     const lot = listings.find((item) => item.id === id)
-    if (!lot) return
+    if (!lot || !(await onRemoveLot(id))) return
     setListings((current) => current.filter((item) => item.id !== id))
-    setInventory((current) => [...current, { id: `returned-${lot.id}`, name: lot.name, type: lot.type, rank: lot.rank, rarity: lot.rarity, rarityScore: lot.rarityScore, art: lot.art }])
+    if (!lot.cardId || !inventory.some((card) => card.id === lot.cardId)) {
+      setInventory((current) => [{
+        id: lot.cardId ?? `returned-${lot.id}`,
+        name: lot.name,
+        type: lot.type,
+        rank: lot.rank,
+        rarity: lot.rarity,
+        rarityScore: lot.rarityScore,
+        art: lot.art,
+      }, ...current])
+    }
     onToast('Лот снят, карта возвращена в коллекцию')
   }
 
-  function createLot(card: AuctionCard, bid: number, buyout: number | null) {
-    const newLot: AuctionListing = {
-      ...card,
-      id: `player-lot-${Date.now()}`,
-      seller: 'ХАРОН.',
-      currentBid: bid,
-      buyout,
-      leader: 'Без лидера',
-      endsInSeconds: 24 * 60 * 60,
-      isMine: true,
-    }
-    setListings((current) => [newLot, ...current])
-    setInventory((current) => current.filter((item) => item.id !== card.id))
+  async function createLot(card: AuctionCard, bid: number, buyout: number | null) {
+    const newLot = await onCreateLot(card, bid, buyout)
+    if (!newLot) return
+    setListings((current) => [newLot, ...current.filter((lot) => lot.id !== newLot.id)])
     setShowSellModal(false)
     setTab('mine')
     setRank('all')
@@ -316,7 +359,7 @@ export function AuctionScreen({ balanceUsd, initialListings, onBack, onSpendBala
           </div>
         )}
       </div>
-      {showSellModal && <SellLotModal inventory={inventory} onClose={() => setShowSellModal(false)} onCreate={createLot} />}
+      {showSellModal && <SellLotModal inventory={availableInventory} onClose={() => setShowSellModal(false)} onCreate={createLot} />}
     </section>
   )
 }

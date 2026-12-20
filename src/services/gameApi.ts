@@ -1,5 +1,5 @@
 import type { CardRank, CardRarity, PlayerCard } from '../data/mockCasesAndMerge'
-import type { AuctionCardType, AuctionListing, AuctionRank, AuctionRarity } from '../data/mockAuction'
+import type { AuctionCard, AuctionCardType, AuctionListing, AuctionRank, AuctionRarity } from '../data/mockAuction'
 
 export interface PlayerProfile {
   tg_id: number
@@ -19,7 +19,7 @@ export interface PlayerProfile {
   updated_at: string
 }
 
-interface PlayerCardRow {
+export interface PlayerCardRow {
   id: string
   name: string
   rank: number
@@ -48,6 +48,18 @@ export interface AuctionLotRow {
   player_cards: { name: string; rank: number; rarity: string; power: number } | null
 }
 
+export interface AuctionLotCreated {
+  id: string
+  card_id: string
+  ends_at: string
+}
+
+export interface AuctionBuyoutResult {
+  balance_usd: number
+  paid_usd: number
+  card: PlayerCardRow
+}
+
 export interface RaidHitResult {
   damage: number
   hp_current: number
@@ -59,6 +71,22 @@ export interface OpenCasesResult {
   unopened_chests: number
   case_quantity: number
   cards: PlayerCardRow[]
+}
+
+export interface TonDepositIntent {
+  payloadRef: string
+  comment: string
+  treasuryAddress: string
+  amountNano: string
+  amountTon: string
+  rateUsd: number
+  estimatedUsd: number
+}
+
+export interface TonDepositVerification {
+  status: 'pending' | 'credited'
+  creditedUsd?: number
+  balanceUsd?: number
 }
 
 export const gameApiConfigured = Boolean(import.meta.env.VITE_SUPABASE_URL?.trim())
@@ -77,6 +105,33 @@ async function postGameAction<T>(initData: string, action: string, payload: Reco
     throw new Error(message)
   }
   return result as T
+}
+
+async function postTonAction<T>(endpoint: 'intent' | 'verify', initData: string, payload: Record<string, unknown>) {
+  const response = await fetch(`/api/ton/${endpoint}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initData, ...payload }),
+  })
+  const result: unknown = await response.json().catch(() => null)
+  if (!response.ok) {
+    const message = typeof result === 'object' && result !== null && 'error' in result && typeof result.error === 'string'
+      ? result.error
+      : 'TON deposit request failed.'
+    throw Object.assign(new Error(message), {
+      status: response.status,
+      retryAfter: Number(response.headers.get('Retry-After')) || null,
+    })
+  }
+  return result as T
+}
+
+export function createTonDepositIntent(initData: string, currency: 'usd' | 'ton', amount: number) {
+  return postTonAction<TonDepositIntent>('intent', initData, { currency, amount })
+}
+
+export function verifyTonDeposit(initData: string, payloadRef: string) {
+  return postTonAction<TonDepositVerification>('verify', initData, { payloadRef })
 }
 
 function mapPlayerCard(row: PlayerCardRow): PlayerCard | null {
@@ -100,6 +155,7 @@ function mapPlayerCard(row: PlayerCardRow): PlayerCard | null {
     rank,
     rarity: row.rarity as CardRarity,
     power: row.power,
+    inSquad: row.in_squad,
     art: rank >= 7
       ? 'from-amber-950 via-rose-950 to-stone-950'
       : rank >= 5
@@ -156,6 +212,7 @@ export function mapAuctionLots(rows: AuctionLotRow[], playerId: number): Auction
 
     return [{
       id: row.id,
+      cardId: row.card_id,
       name: card.name,
       type: cardType,
       rank: auctionRank,
@@ -172,6 +229,34 @@ export function mapAuctionLots(rows: AuctionLotRow[], playerId: number): Auction
           : `Игрок ${row.highest_bidder_tg_id}`,
       endsInSeconds: Math.max(0, Math.ceil((endsAt - Date.now()) / 1_000)),
       isMine: row.seller_tg_id === playerId,
+    }]
+  })
+}
+
+export function mapAuctionInventory(cards: PlayerCard[]): AuctionCard[] {
+  return cards.flatMap((card) => {
+    const rarityMap: Record<CardRarity, AuctionRarity> = {
+      обычная: 'обычная',
+      редкая: 'редкая',
+      эпическая: 'эпическая',
+      легендарная: 'легенд.',
+    }
+    const type: AuctionCardType = /рыцарь ужаса/i.test(card.name)
+      ? 'Рыцарь ужаса'
+      : /маг|ведьм|оракул/i.test(`${card.name} ${card.archetype}`)
+        ? 'Маг'
+        : /охотник|стрелок/i.test(`${card.name} ${card.archetype}`)
+          ? 'Охотник'
+          : 'Страж'
+    if (!card.id || !card.name || card.inSquad || !rarityMap[card.rarity]) return []
+    return [{
+      id: card.id,
+      name: card.name,
+      type,
+      rank: card.rank as AuctionRank,
+      rarity: rarityMap[card.rarity],
+      rarityScore: Math.min(100, Math.max(0, Math.round(card.power / 3))),
+      art: card.art,
     }]
   })
 }
@@ -205,7 +290,19 @@ export function openPlayerCases(initData: string, caseId: string, amount: number
 }
 
 export function placeAuctionBid(initData: string, lotId: string, bidAmount: number) {
-  return postGameAction<{ current_bid: number }>(initData, 'place_bid', { lotId, bidAmount })
+  return postGameAction<{ current_bid: number; balance_usd: number }>(initData, 'place_bid', { lotId, bidAmount })
+}
+
+export function buyoutAuctionLot(initData: string, lotId: string) {
+  return postGameAction<AuctionBuyoutResult>(initData, 'buyout_lot', { lotId })
+}
+
+export function removeAuctionLot(initData: string, lotId: string) {
+  return postGameAction<{ success: boolean }>(initData, 'remove_lot', { lotId })
+}
+
+export function createAuctionLot(initData: string, cardId: string, startPrice: number, buyoutPrice: number | null) {
+  return postGameAction<AuctionLotCreated>(initData, 'create_lot', { cardId, startPrice, buyoutPrice })
 }
 
 export function recordRaidHit(initData: string) {

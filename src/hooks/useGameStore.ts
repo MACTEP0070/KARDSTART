@@ -3,8 +3,11 @@ import { mockHome } from '../data/mockHome'
 import { mockCaseCounts, mockForgeSlots, mockPlayerInventory } from '../data/mockCasesAndMerge'
 import type { ForgeSlot, PlayerCard } from '../data/mockCasesAndMerge'
 import { mockAuctionListings } from '../data/mockAuction'
+import type { AuctionCard, AuctionListing } from '../data/mockAuction'
 import {
   claimLoginReward as claimRemoteLoginReward,
+  buyoutAuctionLot as buyoutRemoteAuctionLot,
+  createAuctionLot as createRemoteAuctionLot,
   gameApiConfigured,
   loadPlayerSession,
   mapAuctionLots,
@@ -12,6 +15,7 @@ import {
   openPlayerCases,
   placeAuctionBid as placeRemoteAuctionBid,
   recordRaidHit as recordRemoteRaidHit,
+  removeAuctionLot as removeRemoteAuctionLot,
   saveWalletAddress as saveRemoteWalletAddress,
   saveSoundPreference as saveRemoteSoundPreference,
   spendPlayerBalance,
@@ -24,6 +28,10 @@ type GameAction =
   | { type: 'show-toast'; message: string }
   | { type: 'backend-status'; status: BackendStatus; message: string }
   | { type: 'hydrate-profile'; profile: Awaited<ReturnType<typeof loadPlayerSession>>['profile']; inventory: PlayerCard[]; auctionListings: ReturnType<typeof mapAuctionLots> }
+  | { type: 'add-auction-listing'; listing: AuctionListing }
+  | { type: 'update-auction-bid'; lotId: string; bidAmount: number }
+  | { type: 'remove-auction-listing'; lotId: string }
+  | { type: 'add-inventory-card'; card: PlayerCard }
   | { type: 'hydrate-case-counts'; counts: Record<string, number> }
   | { type: 'wallet-address'; address: string }
   | { type: 'set-sound'; enabled: boolean }
@@ -116,6 +124,21 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         backendStatus: 'connected',
         backendMessage: 'Профиль синхронизирован с Supabase',
       }
+    case 'add-auction-listing':
+      return { ...state, auctionListings: [action.listing, ...state.auctionListings] }
+    case 'update-auction-bid':
+      return {
+        ...state,
+        auctionListings: state.auctionListings.map((lot) => lot.id === action.lotId
+          ? { ...lot, currentBid: action.bidAmount, leader: mockHome.player.name }
+          : lot),
+      }
+    case 'remove-auction-listing':
+      return { ...state, auctionListings: state.auctionListings.filter((lot) => lot.id !== action.lotId) }
+    case 'add-inventory-card':
+      return state.inventory.some((card) => card.id === action.card.id)
+        ? state
+        : { ...state, inventory: [action.card, ...state.inventory] }
     case 'hydrate-case-counts':
       return { ...state, caseCounts: action.counts }
     case 'wallet-address':
@@ -287,6 +310,9 @@ export function useGameStore(initData = '') {
   const showToast = useCallback((message: string) => {
     dispatch({ type: 'show-toast', message })
   }, [])
+  const updateBalance = useCallback((balance: number) => {
+    if (Number.isFinite(balance) && balance >= 0) dispatch({ type: 'sync-balance', balance })
+  }, [])
   const claimLoginReward = useCallback(async (day: number) => {
     if (state.backendStatus === 'connecting' || state.backendStatus === 'unavailable') {
       showToast('Синхронизация недоступна. Попробуй позже.')
@@ -443,13 +469,91 @@ export function useGameStore(initData = '') {
     if (state.backendStatus === 'connecting' || state.backendStatus === 'unavailable') return false
     if (state.backendStatus === 'connected' && initData) {
       try {
-        await placeRemoteAuctionBid(initData, lotId, bidAmount)
+        const result = await placeRemoteAuctionBid(initData, lotId, bidAmount)
+        dispatch({ type: 'sync-balance', balance: Number(result.balance_usd) })
+        dispatch({ type: 'update-auction-bid', lotId, bidAmount: Number(result.current_bid) })
       } catch (error) {
         console.error('Could not place an auction bid.', error)
         showToast('Ставка не прошла')
         return false
       }
     }
+    return true
+  }, [initData, showToast, state.backendStatus])
+  const createAuctionLot = useCallback(async (
+    card: AuctionCard,
+    startPrice: number,
+    buyoutPrice: number | null,
+  ): Promise<AuctionListing | null> => {
+    if (state.backendStatus === 'connecting' || state.backendStatus === 'unavailable') {
+      showToast('Серверная синхронизация недоступна')
+      return null
+    }
+
+    let id = `player-lot-${Date.now()}`
+    let endsAt = new Date(Date.now() + 24 * 60 * 60 * 1_000).toISOString()
+    let cardId = card.id
+    if (state.backendStatus === 'connected' && initData) {
+      try {
+        const result = await createRemoteAuctionLot(initData, card.id, startPrice, buyoutPrice)
+        id = result.id
+        endsAt = result.ends_at
+        cardId = result.card_id
+      } catch (error) {
+        console.error('Could not create an auction lot.', error)
+        showToast('Не удалось выставить карту на аукцион')
+        return null
+      }
+    }
+
+    const listing: AuctionListing = {
+      ...card,
+      id,
+      cardId,
+      seller: mockHome.player.name,
+      currentBid: startPrice,
+      buyout: buyoutPrice,
+      leader: 'Без лидера',
+      endsInSeconds: Math.max(0, Math.ceil((Date.parse(endsAt) - Date.now()) / 1_000)),
+      isMine: true,
+    }
+    dispatch({ type: 'add-auction-listing', listing })
+    return listing
+  }, [initData, showToast, state.backendStatus])
+  const buyoutAuctionLot = useCallback(async (lotId: string, amount: number) => {
+    if (state.backendStatus === 'connecting' || state.backendStatus === 'unavailable') return false
+    if (state.backendStatus === 'connected' && initData) {
+      try {
+        const result = await buyoutRemoteAuctionLot(initData, lotId)
+        dispatch({ type: 'sync-balance', balance: Number(result.balance_usd) })
+        const card = mapInventory([result.card])[0]
+        if (card) dispatch({ type: 'add-inventory-card', card })
+        dispatch({ type: 'remove-auction-listing', lotId })
+        return true
+      } catch (error) {
+        console.error('Could not buy out the auction lot.', error)
+        showToast('Не удалось выкупить лот')
+        return false
+      }
+    }
+    const spent = await spendBalance(amount)
+    if (spent) dispatch({ type: 'remove-auction-listing', lotId })
+    return spent
+  }, [initData, showToast, spendBalance, state.backendStatus])
+  const removeAuctionLot = useCallback(async (lotId: string) => {
+    if (state.backendStatus === 'connecting' || state.backendStatus === 'unavailable') return false
+    if (state.backendStatus === 'connected' && initData) {
+      try {
+        await removeRemoteAuctionLot(initData, lotId)
+        dispatch({ type: 'remove-auction-listing', lotId })
+        return true
+      } catch (error) {
+        console.error('Could not remove the auction lot.', error)
+        showToast('Не удалось снять лот')
+        return false
+      }
+    }
+    dispatch({ type: 'remove-auction-listing', lotId })
     return true
   }, [initData, showToast, state.backendStatus])
   const recordRaidHit = useCallback(async () => {
@@ -463,6 +567,7 @@ export function useGameStore(initData = '') {
     navigate,
     claimLoginReward,
     showToast,
+    updateBalance,
     spendBalance,
     bindWalletAddress,
     toggleSound,
@@ -474,6 +579,9 @@ export function useGameStore(initData = '') {
     finishMerge,
     claimMerge,
     placeBid,
+    createAuctionLot,
+    buyoutAuctionLot,
+    removeAuctionLot,
     recordRaidHit,
   }
 }

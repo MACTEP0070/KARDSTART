@@ -4,6 +4,7 @@ export type AuctionCardType = 'Рыцарь ужаса' | 'Маг' | 'Страж
 
 export interface AuctionCard {
   id: string
+  cardId?: string
   name: string
   type: AuctionCardType
   rank: AuctionRank
