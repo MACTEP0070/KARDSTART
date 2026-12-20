@@ -21,6 +21,7 @@ type IconName =
   | 'volume'
   | 'chevron'
   | 'close'
+  | 'map'
 
 const paths: Record<IconName, ReactNode> = {
   home: <><path d="m3 10 9-7 9 7" /><path d="M5 9v11h14V9M9 20v-6h6v6" /></>,
@@ -43,6 +44,7 @@ const paths: Record<IconName, ReactNode> = {
   volume: <><path d="M4 10v4h4l5 4V6l-5 4H4Z" /><path d="M17 9a5 5 0 0 1 0 6M19 6a9 9 0 0 1 0 12" /></>,
   chevron: <path d="m9 18 6-6-6-6" />,
   close: <><path d="m6 6 12 12M18 6 6 18" /></>,
+  map: <><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Z" /><path d="M9 3v15M15 6v15" /></>,
 }
 
 export function Icon({ name, ...props }: SVGProps<SVGSVGElement> & { name: IconName }) {
