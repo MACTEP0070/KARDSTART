@@ -4,6 +4,7 @@ import { HomeScreen } from './components/HomeScreen'
 import { ProfileScreen } from './components/ProfileScreen'
 import { Toast } from './components/Toast'
 import { TopBar } from './components/TopBar'
+import { AuctionScreen } from './components/AuctionScreen'
 import { mockHome } from './data/mockHome'
 import { useGameStore } from './hooks/useGameStore'
 import { useTelegram } from './hooks/useTelegram'
@@ -41,7 +42,7 @@ export default function App() {
 
   return (
     <div className="app-shell mx-auto flex min-h-dvh max-w-md flex-col px-4 pt-3 sm:px-5">
-      {state.view !== 'profile' && (
+      {state.view !== 'profile' && state.view !== 'auction' && (
         <div className="mb-3">
           <TopBar
             avatarUrl={user?.photo_url || mockHome.player.avatarUrl}
@@ -80,6 +81,12 @@ export default function App() {
             onClaimReward={claimLoginReward}
             onNavigate={navigate}
             onShowTasks={() => showToast('Все задания на сегодня выполнены')}
+          />
+        ) : state.view === 'auction' ? (
+          <AuctionScreen
+            balanceUsd={mockHome.balanceUsd}
+            onBack={() => navigate('home')}
+            onToast={showToast}
           />
         ) : (
           <PlaceholderTab {...placeholderContent[state.view]} />
