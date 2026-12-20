@@ -1,11 +1,12 @@
 import { Icon } from './components/Icons'
-import { PlaceholderTab } from './components/PlaceholderTab'
 import { HomeScreen } from './components/HomeScreen'
 import { ProfileScreen } from './components/ProfileScreen'
 import { Toast } from './components/Toast'
 import { TopBar } from './components/TopBar'
 import { AuctionScreen } from './components/AuctionScreen'
 import { BattleScreen } from './components/BattleScreen'
+import { CasesScreen } from './components/CasesScreen'
+import { MergeScreen } from './components/MergeScreen'
 import { mockHome } from './data/mockHome'
 import { useGameStore } from './hooks/useGameStore'
 import { useTelegram } from './hooks/useTelegram'
@@ -19,13 +20,6 @@ const tabs: { id: GameTab; title: string; icon: 'home' | 'cases' | 'merge' | 'ba
   { id: 'auction', title: 'Аукцион', icon: 'auction' },
 ]
 
-const placeholderContent = {
-  cases: { title: 'Кейсы', icon: 'cases', description: 'Открывай таинственные кейсы и находи редкие карты для своей коллекции.' },
-  merge: { title: 'Слияние', icon: 'merge', description: 'Объединяй одинаковые карты, чтобы открыть более сильные и редкие версии.' },
-  battle: { title: 'Арена боя', icon: 'battle', description: 'Собери команду героев и проверь свою стратегию в бою с другими игроками.' },
-  auction: { title: 'Аукцион', icon: 'auction', description: 'Выставляй карты на торги и находи новые сокровища для своей коллекции.' },
-} as const
-
 export default function App() {
   const { user } = useTelegram()
   const {
@@ -33,21 +27,32 @@ export default function App() {
     navigate,
     claimLoginReward,
     showToast,
+    spendBalance,
     toggleSound,
     openProfileModal,
     closeProfileModal,
     bindEmail,
+    openCases,
+    startMerge,
+    finishMerge,
+    claimMerge,
   } = useGameStore()
   const name = user?.first_name?.trim() || mockHome.player.name
   const activeTab = state.view === 'profile' ? 'home' : state.view
+  const homeData = {
+    ...mockHome,
+    balanceUsd: state.balanceUsd,
+    casesWaiting: state.unopenedChests,
+    forgeFreeSlots: state.forgeSlots.filter((slot) => slot.status === 'free').length,
+  }
 
   return (
     <div className="app-shell mx-auto flex min-h-dvh max-w-md flex-col px-4 pt-3 sm:px-5">
-      {state.view !== 'profile' && state.view !== 'auction' && state.view !== 'battle' && (
+      {state.view !== 'profile' && state.view !== 'auction' && state.view !== 'battle' && state.view !== 'cases' && state.view !== 'merge' && (
         <div className="mb-3">
           <TopBar
             avatarUrl={user?.photo_url || mockHome.player.avatarUrl}
-            balanceUsd={mockHome.balanceUsd}
+            balanceUsd={state.balanceUsd}
             name={name}
             onOpenProfile={() => navigate('profile')}
             title={mockHome.player.title}
@@ -60,7 +65,7 @@ export default function App() {
         {state.view === 'profile' ? (
           <ProfileScreen
             avatarUrl={user?.photo_url || mockHome.player.avatarUrl}
-            balanceUsd={mockHome.balanceUsd}
+            balanceUsd={state.balanceUsd}
             email={state.email}
             modal={state.profileModal}
             name={name}
@@ -77,7 +82,7 @@ export default function App() {
           />
         ) : state.view === 'home' ? (
           <HomeScreen
-            data={mockHome}
+            data={homeData}
             claimedDays={state.claimedLoginDays}
             onClaimReward={claimLoginReward}
             onNavigate={navigate}
@@ -85,8 +90,9 @@ export default function App() {
           />
         ) : state.view === 'auction' ? (
           <AuctionScreen
-            balanceUsd={mockHome.balanceUsd}
+            balanceUsd={state.balanceUsd}
             onBack={() => navigate('home')}
+            onSpendBalance={spendBalance}
             onToast={showToast}
           />
         ) : state.view === 'battle' ? (
@@ -94,9 +100,27 @@ export default function App() {
             onBack={() => navigate('home')}
             onToast={showToast}
           />
-        ) : (
-          <PlaceholderTab {...placeholderContent[state.view]} />
-        )}
+        ) : state.view === 'cases' ? (
+          <CasesScreen
+            balanceUsd={state.balanceUsd}
+            caseCounts={state.caseCounts}
+            inventory={state.inventory}
+            onBack={() => navigate('home')}
+            onOpenCases={openCases}
+            unopenedChests={state.unopenedChests}
+          />
+        ) : state.view === 'merge' ? (
+          <MergeScreen
+            balanceUsd={state.balanceUsd}
+            forgeSlots={state.forgeSlots}
+            inventory={state.inventory}
+            onBack={() => navigate('home')}
+            onClaimResult={claimMerge}
+            onFinishImmediately={finishMerge}
+            onStartMerge={startMerge}
+            onToast={showToast}
+          />
+        ) : null}
       </main>
 
       <nav aria-label="Основная навигация" className="sticky bottom-0 z-10 -mx-4 mt-2 border-t border-white/[0.07] bg-[#100d18]/95 px-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pt-2 backdrop-blur-xl sm:-mx-5">

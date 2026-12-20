@@ -70,5 +70,5 @@ export const mockHome: HomeMockData = {
     kind: index % 2 === 0 ? 'chest' : 'streak',
   })),
   casesWaiting: 0,
-  forgeFreeSlots: 1,
+  forgeFreeSlots: 3,
 }

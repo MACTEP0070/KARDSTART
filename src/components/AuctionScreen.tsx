@@ -9,6 +9,7 @@ type AuctionTab = 'buy' | 'mine' | 'bids'
 interface AuctionScreenProps {
   balanceUsd: number
   onBack: () => void
+  onSpendBalance: (amount: number) => boolean
   onToast: (message: string) => void
 }
 
@@ -156,12 +157,11 @@ function SellLotModal({
   )
 }
 
-export function AuctionScreen({ balanceUsd, onBack, onToast }: AuctionScreenProps) {
+export function AuctionScreen({ balanceUsd, onBack, onSpendBalance, onToast }: AuctionScreenProps) {
   const [tab, setTab] = useState<AuctionTab>('buy')
   const [rank, setRank] = useState<AuctionRank | 'all'>('all')
   const [listings, setListings] = useState(mockAuctionListings)
   const [inventory, setInventory] = useState(mockAuctionInventory)
-  const [balance, setBalance] = useState(balanceUsd)
   const [showSellModal, setShowSellModal] = useState(false)
   const [showCompleted, setShowCompleted] = useState(false)
   const [fusionFilter, setFusionFilter] = useState(false)
@@ -199,11 +199,11 @@ export function AuctionScreen({ balanceUsd, onBack, onToast }: AuctionScreenProp
   function buyoutLot(id: string) {
     const lot = listings.find((item) => item.id === id)
     if (!lot?.buyout) return
-    if (balance < lot.buyout) {
+    if (balanceUsd < lot.buyout) {
       onToast('Недостаточно средств для выкупа')
       return
     }
-    setBalance((current) => Number((current - lot.buyout!).toFixed(2)))
+    if (!onSpendBalance(lot.buyout)) return
     setPurchased((current) => [...current, id])
     setBids((current) => current.filter((bidId) => bidId !== id))
     setInventory((current) => [...current, { id: `bought-${lot.id}`, name: lot.name, type: lot.type, rank: lot.rank, rarity: lot.rarity, rarityScore: lot.rarityScore, art: lot.art }])
@@ -244,7 +244,7 @@ export function AuctionScreen({ balanceUsd, onBack, onToast }: AuctionScreenProp
       <header className="mb-3 flex items-center gap-2">
         <button aria-label="Назад на главную" className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-amber-100 transition hover:bg-white/[0.08]" onClick={onBack} type="button"><Icon name="back" className="size-5" /></button>
         <h1 className="min-w-0 flex-1 font-display text-[18px] font-black tracking-[0.12em] text-white">АУКЦИОН</h1>
-        <div aria-label={`Баланс ${formatPrice(balance)}`} className="shrink-0 rounded-xl border border-emerald-300/20 bg-emerald-400/10 px-2.5 py-2 text-[11px] font-extrabold text-emerald-200">{formatPrice(balance)} <span className="text-emerald-100">+</span></div>
+        <div aria-label={`Баланс ${formatPrice(balanceUsd)}`} className="shrink-0 rounded-xl border border-emerald-300/20 bg-emerald-400/10 px-2.5 py-2 text-[11px] font-extrabold text-emerald-200">{formatPrice(balanceUsd)} <span className="text-emerald-100">+</span></div>
       </header>
 
       <div className="mb-3 flex items-center gap-3 overflow-hidden rounded-2xl border border-violet-200/10 bg-gradient-to-r from-[#272035] to-[#1a1522] p-3">

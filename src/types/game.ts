@@ -1,3 +1,5 @@
+import type { ForgeSlot, PlayerCard } from '../data/mockCasesAndMerge'
+
 export type GameTab = 'home' | 'cases' | 'merge' | 'battle' | 'auction'
 export type GameView = GameTab | 'profile'
 export type ProfileSectionKey =
@@ -64,7 +66,11 @@ export interface HomeMockData {
 
 export interface GameState {
   view: GameView
+  balanceUsd: number
   unopenedChests: number
+  caseCounts: Record<string, number>
+  inventory: PlayerCard[]
+  forgeSlots: ForgeSlot[]
   claimedLoginDays: number[]
   toast: string | null
   soundEnabled: boolean
