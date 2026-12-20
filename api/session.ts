@@ -1,3 +1,7 @@
+import { getEnvironment, validateInitData } from './_lib/telegram'
+import type { VerifiedTelegramData } from './_lib/telegram'
+import { normalizeTonAddress } from './_lib/ton'
+
 interface VercelRequest {
   method?: string
   headers: Record<string, string | string[] | undefined>
@@ -11,17 +15,6 @@ interface VercelResponse {
   end(): void
 }
 
-interface TelegramUser {
-  id: number
-  username?: string
-  first_name?: string
-}
-
-interface VerifiedTelegramData {
-  user: TelegramUser
-  authDate: number
-}
-
 interface ApiBody {
   initData?: unknown
   action?: unknown
@@ -31,17 +24,10 @@ interface ApiBody {
   amount?: unknown
   lotId?: unknown
   bidAmount?: unknown
+  cardId?: unknown
+  startPrice?: unknown
+  buyoutPrice?: unknown
   caseId?: unknown
-}
-
-const encoder = new TextEncoder()
-const maxAuthAgeSeconds = 86_400
-const futureClockSkewSeconds = 60
-
-function getEnvironment() {
-  return (globalThis as typeof globalThis & {
-    process?: { env?: Record<string, string | undefined> }
-  }).process?.env ?? {}
 }
 
 function sendJson(response: VercelResponse, status: number, body: unknown) {
@@ -60,80 +46,6 @@ function parseBody(body: unknown): ApiBody | null {
     }
   }
   return typeof body === 'object' && body !== null ? body as ApiBody : null
-}
-
-function toHex(bytes: Uint8Array) {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-function constantTimeEqual(left: string, right: string) {
-  if (left.length !== right.length) return false
-  let mismatch = 0
-  for (let index = 0; index < left.length; index += 1) {
-    mismatch |= left.charCodeAt(index) ^ right.charCodeAt(index)
-  }
-  return mismatch === 0
-}
-
-async function validateInitData(initData: string, botToken: string): Promise<VerifiedTelegramData | null> {
-  const params = new URLSearchParams(initData)
-  const entries = [...params.entries()]
-  if (entries.length === 0 || new Set(entries.map(([key]) => key)).size !== entries.length) return null
-
-  const receivedHash = params.get('hash')
-  const authDateValue = params.get('auth_date')
-  const userValue = params.get('user')
-  if (!receivedHash || !/^[a-f\d]{64}$/i.test(receivedHash) || !authDateValue || !userValue) return null
-
-  const authDate = Number(authDateValue)
-  if (!Number.isSafeInteger(authDate)) return null
-  const nowSeconds = Math.floor(Date.now() / 1_000)
-  const configuredMaxAge = Number(getEnvironment().TELEGRAM_INIT_DATA_MAX_AGE_SECONDS)
-  const maxAge = Number.isFinite(configuredMaxAge) && configuredMaxAge > 0
-    ? Math.min(configuredMaxAge, 7 * 86_400)
-    : maxAuthAgeSeconds
-  if (nowSeconds - authDate > maxAge || authDate - nowSeconds > futureClockSkewSeconds) return null
-
-  const dataCheckString = entries
-    .filter(([key]) => key !== 'hash')
-    .map(([key, value]) => `${key}=${value}`)
-    .sort()
-    .join('\n')
-
-  const secretKey = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode('WebAppData'),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  )
-  const secret = await crypto.subtle.sign('HMAC', secretKey, encoder.encode(botToken))
-  const dataKey = await crypto.subtle.importKey(
-    'raw',
-    secret,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  )
-  const expectedHash = toHex(new Uint8Array(await crypto.subtle.sign('HMAC', dataKey, encoder.encode(dataCheckString))))
-  if (!constantTimeEqual(expectedHash, receivedHash.toLowerCase())) return null
-
-  try {
-    const user: unknown = JSON.parse(userValue)
-    if (
-      typeof user !== 'object'
-      || user === null
-      || !('id' in user)
-      || typeof user.id !== 'number'
-      || !Number.isSafeInteger(user.id)
-      || user.id <= 0
-    ) {
-      return null
-    }
-    return { user: user as TelegramUser, authDate }
-  } catch {
-    return null
-  }
 }
 
 function getSupabaseConfig() {
@@ -158,7 +70,7 @@ async function supabaseFetch(path: string, init?: RequestInit) {
   })
   const text = await response.text()
   if (!response.ok) {
-    console.error('Supabase request failed.', response.status, text.slice(0, 500))
+    console.error('Supabase request failed.', response.status)
     throw new Error('Supabase request failed.')
   }
   return text ? JSON.parse(text) as unknown : null
@@ -171,8 +83,41 @@ async function invokeRpc(name: string, args: Record<string, unknown>) {
   })
 }
 
+function sendRpcFailure(response: VercelResponse, result: unknown) {
+  if (typeof result !== 'object' || result === null || !('success' in result) || result.success !== false) return false
+  const code = 'code' in result && typeof result.code === 'string' ? result.code : 'ACTION_CONFLICT'
+  const details: Record<string, { status: number; message: string }> = {
+    INVALID_BID: { status: 422, message: 'Bid must be a positive amount with at most two decimal places.' },
+    INVALID_LISTING: { status: 422, message: 'Listing prices must be positive amounts with at most two decimal places.' },
+    CARD_NOT_FOUND: { status: 404, message: 'Card was not found.' },
+    CARD_NOT_OWNED: { status: 403, message: 'Only the card owner can list it.' },
+    CARD_IN_SQUAD: { status: 409, message: 'Remove the card from your squad before listing it.' },
+    CARD_ALREADY_LISTED: { status: 409, message: 'This card already has an active auction lot.' },
+    LOT_NOT_FOUND: { status: 404, message: 'Auction lot was not found.' },
+    PLAYER_NOT_FOUND: { status: 404, message: 'Player account was not found.' },
+    NOT_LOT_OWNER: { status: 403, message: 'Only the lot owner can remove it.' },
+    LOT_UNAVAILABLE: { status: 409, message: 'Auction lot is no longer available.' },
+    LOT_NOT_REMOVABLE: { status: 409, message: 'This lot cannot be removed after bidding or expiry.' },
+    LOT_CARD_UNAVAILABLE: { status: 409, message: 'The card is no longer available for this lot.' },
+    BID_TOO_LOW: { status: 409, message: 'Bid is below the required minimum.' },
+    USE_BUYOUT: { status: 409, message: 'Use the buyout action for this amount.' },
+    NO_BUYOUT: { status: 409, message: 'This lot does not have a buyout price.' },
+    INSUFFICIENT_BALANCE: { status: 409, message: 'Insufficient balance for this auction action.' },
+    WEEKLY_LIMIT: { status: 429, message: 'Weekly raid hit limit reached.' },
+    COOLDOWN: { status: 429, message: 'Raid hit cooldown is active.' },
+    NO_ACTIVE_BOSS: { status: 404, message: 'There is no active raid boss.' },
+  }
+  const detail = details[code] ?? { status: 409, message: 'The requested action conflicts with the current state.' }
+  if (code === 'COOLDOWN' && 'retry_after' in result && Number.isFinite(Number(result.retry_after))) {
+    response.setHeader('Retry-After', String(Math.max(1, Number(result.retry_after))))
+  }
+  sendJson(response, detail.status, { error: detail.message, code })
+  return true
+}
+
 async function getPlayerProfile(telegram: VerifiedTelegramData) {
   const user = telegram.user
+  await invokeRpc('settle_expired_auction_lots', {})
   await supabaseFetch('players?on_conflict=tg_id', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
@@ -232,15 +177,15 @@ export default async function handler(request: VercelRequest, response: VercelRe
 
   const body = parseBody(request.body)
   if (!body || typeof body.initData !== 'string' || body.initData.length > 16_384) {
-    sendJson(response, 400, { error: 'A valid Telegram initData payload is required.' })
+    sendJson(response, 422, { error: 'A valid Telegram initData payload is required.' })
     return
   }
 
   let telegram: VerifiedTelegramData | null
   try {
     telegram = await validateInitData(body.initData, botToken)
-  } catch (error) {
-    console.error('Telegram initData validation failed.', error)
+  } catch {
+    console.error('Telegram initData validation failed.')
     sendJson(response, 500, { error: 'Could not validate Telegram session.' })
     return
   }
@@ -260,7 +205,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
 
     if (action === 'claim_login_reward') {
       if (!Number.isSafeInteger(body.day)) {
-        sendJson(response, 400, { error: 'A valid login day is required.' })
+        sendJson(response, 422, { error: 'A valid login day is required.' })
         return
       }
       const result = await invokeRpc('claim_login_reward', { p_tg_id: tgId, p_day: body.day })
@@ -275,11 +220,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
     if (action === 'save_wallet') {
       if (
         typeof body.walletAddress !== 'string'
-        || body.walletAddress.length < 10
-        || body.walletAddress.length > 128
-        || /\s/.test(body.walletAddress)
+        || !normalizeTonAddress(body.walletAddress)
       ) {
-        sendJson(response, 400, { error: 'A valid TON wallet address is required.' })
+        sendJson(response, 422, { error: 'A valid TON wallet address is required.' })
         return
       }
       await supabaseFetch(`players?tg_id=eq.${tgId}`, {
@@ -293,7 +236,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
 
     if (action === 'save_sound') {
       if (typeof body.soundEnabled !== 'boolean') {
-        sendJson(response, 400, { error: 'A boolean sound preference is required.' })
+        sendJson(response, 422, { error: 'A boolean sound preference is required.' })
         return
       }
       await supabaseFetch(`players?tg_id=eq.${tgId}`, {
@@ -307,8 +250,13 @@ export default async function handler(request: VercelRequest, response: VercelRe
 
     if (action === 'spend_balance') {
       const amount = Number(body.amount)
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) {
-        sendJson(response, 400, { error: 'A valid amount is required.' })
+      if (
+        !Number.isFinite(amount)
+        || amount <= 0
+        || amount > 1_000_000
+        || Math.round(amount * 100) !== amount * 100
+      ) {
+        sendJson(response, 422, { error: 'A valid amount is required.' })
         return
       }
       const result = await invokeRpc('spend_player_balance', { p_tg_id: tgId, p_amount: amount })
@@ -321,7 +269,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
         !['free', 'rare', 'epic', 'legendary'].includes(String(body.caseId))
         || ![1, 5].includes(Number(body.amount))
       ) {
-        sendJson(response, 400, { error: 'Invalid case selection.' })
+        sendJson(response, 422, { error: 'Invalid case selection.' })
         return
       }
       const result = await invokeRpc('open_player_cases', {
@@ -334,13 +282,18 @@ export default async function handler(request: VercelRequest, response: VercelRe
     }
 
     if (action === 'place_bid') {
-      if (typeof body.lotId !== 'string' || !/^[\da-f-]{36}$/i.test(body.lotId)) {
-        sendJson(response, 400, { error: 'A valid auction lot id is required.' })
+      if (typeof body.lotId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(body.lotId)) {
+        sendJson(response, 422, { error: 'A valid auction lot id is required.' })
         return
       }
       const bidAmount = Number(body.bidAmount)
-      if (!Number.isFinite(bidAmount) || bidAmount <= 0 || bidAmount > 1_000_000) {
-        sendJson(response, 400, { error: 'A valid bid amount is required.' })
+      if (
+        !Number.isFinite(bidAmount)
+        || bidAmount <= 0
+        || bidAmount > 1_000_000
+        || Math.round(bidAmount * 100) !== bidAmount * 100
+      ) {
+        sendJson(response, 422, { error: 'Bid must be positive, no more than $1,000,000, and use cents.' })
         return
       }
       const result = await invokeRpc('place_auction_bid', {
@@ -348,19 +301,66 @@ export default async function handler(request: VercelRequest, response: VercelRe
         p_lot_id: body.lotId,
         p_bid_amount: bidAmount,
       })
+      if (sendRpcFailure(response, result)) return
+      sendJson(response, 200, result)
+      return
+    }
+
+    if (action === 'create_lot') {
+      if (typeof body.cardId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(body.cardId)) {
+        sendJson(response, 422, { error: 'A valid card id is required.' })
+        return
+      }
+      const startPrice = Number(body.startPrice)
+      const buyoutPrice = body.buyoutPrice === null ? null : Number(body.buyoutPrice)
+      if (
+        !Number.isFinite(startPrice)
+        || startPrice <= 0
+        || startPrice > 1_000_000
+        || Math.round(startPrice * 100) !== startPrice * 100
+        || (buyoutPrice !== null && (
+          !Number.isFinite(buyoutPrice)
+          || buyoutPrice <= startPrice
+          || buyoutPrice > 1_000_000
+          || Math.round(buyoutPrice * 100) !== buyoutPrice * 100
+        ))
+      ) {
+        sendJson(response, 422, { error: 'Listing prices must be valid amounts with at most two decimal places.' })
+        return
+      }
+      const result = await invokeRpc('create_auction_lot', {
+        p_tg_id: tgId,
+        p_card_id: body.cardId,
+        p_start_price: startPrice,
+        p_buyout_price: buyoutPrice,
+      })
+      if (sendRpcFailure(response, result)) return
+      sendJson(response, 200, result)
+      return
+    }
+
+    if (action === 'buyout_lot' || action === 'remove_lot') {
+      if (typeof body.lotId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(body.lotId)) {
+        sendJson(response, 422, { error: 'A valid auction lot id is required.' })
+        return
+      }
+      const rpcName = action === 'buyout_lot' ? 'buyout_auction_lot' : 'remove_auction_lot'
+      const result = await invokeRpc(rpcName, { p_tg_id: tgId, p_lot_id: body.lotId })
+      if (sendRpcFailure(response, result)) return
       sendJson(response, 200, result)
       return
     }
 
     if (action === 'raid_hit') {
       const result = await invokeRpc('record_raid_hit', { p_tg_id: tgId })
+      if (sendRpcFailure(response, result)) return
       sendJson(response, 200, result)
       return
     }
 
-    sendJson(response, 400, { error: 'Unsupported action.' })
-  } catch (error) {
-    console.error(`Game API action "${action}" failed.`, error)
+    sendJson(response, 422, { error: 'Unsupported action.' })
+  } catch {
+    console.error(`Game API action "${action}" failed.`)
     sendJson(response, 502, { error: 'Could not complete the game action.' })
   }
 }

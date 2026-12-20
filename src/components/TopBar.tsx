@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { useTonConnectUI } from '@tonconnect/ui-react'
 import { Icon } from './Icons'
+import { TonDepositModal } from './TonDepositModal'
 
 interface TopBarProps {
   name: string
@@ -8,7 +10,9 @@ interface TopBarProps {
   unopenedChests: number
   balanceUsd: number
   walletAddress: string | null
+  initData: string
   onOpenProfile: () => void
+  onBalanceUpdate: (balance: number) => void
 }
 
 export function TopBar({
@@ -18,9 +22,12 @@ export function TopBar({
   unopenedChests,
   balanceUsd,
   walletAddress,
+  initData,
   onOpenProfile,
+  onBalanceUpdate,
 }: TopBarProps) {
   const [tonConnectUI] = useTonConnectUI()
+  const [depositOpen, setDepositOpen] = useState(false)
   const initials = name.trim().slice(0, 1).toLocaleUpperCase('ru-RU') || 'Х'
 
   return (
@@ -54,6 +61,7 @@ export function TopBar({
         <button
           aria-label={`Баланс ${balanceUsd.toFixed(2)} доллара, пополнить`}
           className="h-8 whitespace-nowrap rounded-xl border border-emerald-300/20 bg-emerald-400/15 px-2 text-[10px] font-extrabold text-emerald-200 transition hover:bg-emerald-400/25"
+          onClick={() => setDepositOpen(true)}
           type="button"
         >
           ${balanceUsd.toFixed(2)} <span className="text-emerald-100">+</span>
@@ -67,6 +75,13 @@ export function TopBar({
           <Icon name="wallet" className="size-4" />
         </button>
       </div>
+      {depositOpen && (
+        <TonDepositModal
+          initData={initData}
+          onBalanceUpdate={onBalanceUpdate}
+          onClose={() => setDepositOpen(false)}
+        />
+      )}
     </header>
   )
 }

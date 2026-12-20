@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { mockCardPool, mockCases } from '../data/mockCasesAndMerge'
 import type { CaseDefinition, CardRarity, PlayerCard } from '../data/mockCasesAndMerge'
 import { Icon } from './Icons'
+import { CardArtwork } from './CardArtwork'
 
 interface CasesScreenProps {
   balanceUsd: number
@@ -104,7 +105,9 @@ function DropModal({ drops, onClose }: { drops: PlayerCard[]; onClose: () => voi
           {drops.map((card) => (
             <article className={`relative overflow-hidden rounded-xl border border-white/10 bg-gradient-to-br ${card.art} p-3`} key={card.id}>
               <span className="absolute right-2 top-2 rounded bg-black/35 px-1.5 py-1 text-[8px] font-extrabold text-amber-100">РАНГ {['', '', '', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][card.rank]}</span>
-              <div className="flex h-12 items-center justify-center"><Icon className="size-7 text-white/75" name="sparkle" /></div>
+              <div className="mb-2 h-20 overflow-hidden rounded-lg border border-white/10">
+                <CardArtwork archetype={card.archetype} className="size-full" name={card.name} rarity={card.rarity} />
+              </div>
               <p className="truncate text-[10px] font-extrabold text-white">{card.name}</p>
               <p className={`mt-0.5 text-[8px] font-bold ${rarityColors[card.rarity]}`}>{card.rarity} • сила {card.power}</p>
             </article>

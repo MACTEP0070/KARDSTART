@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useTonWallet } from '@tonconnect/ui-react'
 import { Icon } from './components/Icons'
 import { HomeScreen } from './components/HomeScreen'
@@ -9,7 +9,9 @@ import { AuctionScreen } from './components/AuctionScreen'
 import { BattleScreen } from './components/BattleScreen'
 import { CasesScreen } from './components/CasesScreen'
 import { MergeScreen } from './components/MergeScreen'
+import { mockAuctionInventory } from './data/mockAuction'
 import { mockHome } from './data/mockHome'
+import { mapAuctionInventory } from './services/gameApi'
 import { useGameStore } from './hooks/useGameStore'
 import { useTelegram } from './hooks/useTelegram'
 import type { GameTab } from './types/game'
@@ -30,7 +32,7 @@ export default function App() {
     navigate,
     claimLoginReward,
     showToast,
-    spendBalance,
+    updateBalance,
     toggleSound,
     openProfileModal,
     closeProfileModal,
@@ -41,6 +43,9 @@ export default function App() {
     claimMerge,
     bindWalletAddress,
     placeBid,
+    createAuctionLot,
+    buyoutAuctionLot,
+    removeAuctionLot,
     recordRaidHit,
   } = useGameStore(initData)
   const name = user?.first_name?.trim() || mockHome.player.name
@@ -52,6 +57,11 @@ export default function App() {
     casesWaiting: state.unopenedChests,
     forgeFreeSlots: state.forgeSlots.filter((slot) => slot.status === 'free').length,
   }
+  const auctionInventory = useMemo(() => state.backendStatus === 'connected'
+    ? mapAuctionInventory(state.inventory)
+    : state.backendStatus === 'mock'
+      ? mockAuctionInventory
+      : [], [state.backendStatus, state.inventory])
 
   useEffect(() => {
     const address = connectedWallet?.account.address
@@ -66,6 +76,8 @@ export default function App() {
             avatarUrl={user?.photo_url || mockHome.player.avatarUrl}
             balanceUsd={state.balanceUsd}
             name={name}
+            initData={initData}
+            onBalanceUpdate={updateBalance}
             onOpenProfile={() => navigate('profile')}
             title={mockHome.player.title}
             unopenedChests={state.unopenedChests}
@@ -114,9 +126,12 @@ export default function App() {
           <AuctionScreen
             balanceUsd={state.balanceUsd}
             initialListings={state.auctionListings}
+            initialInventory={auctionInventory}
             onBack={() => navigate('home')}
             onPlaceBid={placeBid}
-            onSpendBalance={spendBalance}
+            onCreateLot={createAuctionLot}
+            onBuyout={buyoutAuctionLot}
+            onRemoveLot={removeAuctionLot}
             onToast={showToast}
           />
         ) : state.view === 'battle' ? (

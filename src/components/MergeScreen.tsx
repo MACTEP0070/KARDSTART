@@ -3,6 +3,7 @@ import { mockForgeMergeDurationSeconds } from '../data/mockCasesAndMerge'
 import type { CardRank, CardRarity, ForgeSlot, PlayerCard } from '../data/mockCasesAndMerge'
 import { useCountdown } from '../hooks/useCountdown'
 import { Icon } from './Icons'
+import { CardArtwork } from './CardArtwork'
 
 interface MergeScreenProps {
   balanceUsd: number
@@ -45,7 +46,8 @@ function PlayerCardTile({ card, selected, onClick }: { card: PlayerCard; selecte
     <button aria-pressed={selected} className={`relative min-w-0 overflow-hidden rounded-xl border p-2 text-left transition ${selected ? 'border-amber-200/35 bg-amber-200/[0.09] shadow-[0_0_14px_rgba(245,158,11,0.08)]' : 'border-white/[0.07] bg-[#191522] hover:border-white/15'}`} onClick={onClick} type="button">
       <span className={`relative flex h-[68px] items-center justify-center overflow-hidden rounded-lg border border-white/[0.08] bg-gradient-to-br ${card.art}`}>
         <span className="absolute inset-1 rounded-md border border-white/10" />
-        <Icon className={`size-7 ${selected ? 'text-amber-100' : 'text-white/70'}`} name={selected ? 'check' : 'sparkle'} />
+        <CardArtwork archetype={card.archetype} className="absolute inset-0 size-full" name={card.name} rarity={card.rarity} />
+        {selected && <Icon className="absolute bottom-1 right-1 size-4 rounded-full bg-black/70 p-0.5 text-amber-100" name="check" />}
         <span className="absolute left-1 top-1 rounded bg-black/45 px-1 text-[7px] font-extrabold text-amber-100">{rankLabels[card.rank]}</span>
       </span>
       <span className="mt-1.5 block truncate text-[9px] font-extrabold text-white">{card.name}</span>
