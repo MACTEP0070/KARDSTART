@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { auctionRanks, mockAuctionInventory, mockAuctionListings, mockCompletedAuction, mockFusionNeed } from '../data/mockAuction'
+import { useEffect, useMemo, useState } from 'react'
+import { auctionRanks, mockAuctionInventory, mockCompletedAuction, mockFusionNeed } from '../data/mockAuction'
 import type { AuctionCard, AuctionListing, AuctionRank } from '../data/mockAuction'
 import { useCountdown } from '../hooks/useCountdown'
 import { Icon } from './Icons'
@@ -8,8 +8,10 @@ type AuctionTab = 'buy' | 'mine' | 'bids'
 
 interface AuctionScreenProps {
   balanceUsd: number
+  initialListings: AuctionListing[]
   onBack: () => void
-  onSpendBalance: (amount: number) => boolean
+  onSpendBalance: (amount: number) => Promise<boolean>
+  onPlaceBid: (id: string, bidAmount: number) => Promise<boolean>
   onToast: (message: string) => void
 }
 
@@ -157,16 +159,18 @@ function SellLotModal({
   )
 }
 
-export function AuctionScreen({ balanceUsd, onBack, onSpendBalance, onToast }: AuctionScreenProps) {
+export function AuctionScreen({ balanceUsd, initialListings, onBack, onSpendBalance, onPlaceBid, onToast }: AuctionScreenProps) {
   const [tab, setTab] = useState<AuctionTab>('buy')
   const [rank, setRank] = useState<AuctionRank | 'all'>('all')
-  const [listings, setListings] = useState(mockAuctionListings)
+  const [listings, setListings] = useState(initialListings)
   const [inventory, setInventory] = useState(mockAuctionInventory)
   const [showSellModal, setShowSellModal] = useState(false)
   const [showCompleted, setShowCompleted] = useState(false)
   const [fusionFilter, setFusionFilter] = useState(false)
   const [bids, setBids] = useState<string[]>([])
   const [purchased, setPurchased] = useState<string[]>([])
+
+  useEffect(() => setListings(initialListings), [initialListings])
 
   const phrase = {
     buy: 'Ищешь силу? Лучшие карты не ждут.',
@@ -188,7 +192,9 @@ export function AuctionScreen({ balanceUsd, onBack, onSpendBalance, onToast }: A
   const ownLotCount = listings.filter((lot) => lot.isMine).length
   const listTitle = showCompleted ? 'ЗАВЕРШЁННЫЕ ЛОТЫ' : tabLabels[tab]
 
-  function placeBid(id: string) {
+  async function placeBid(id: string) {
+    const lot = listings.find((item) => item.id === id)
+    if (!lot || !(await onPlaceBid(id, Number((lot.currentBid + 0.1).toFixed(2))))) return
     setListings((current) => current.map((lot) => lot.id === id
       ? { ...lot, currentBid: Number((lot.currentBid + 0.1).toFixed(2)), leader: 'ХАРОН.' }
       : lot))
@@ -196,14 +202,14 @@ export function AuctionScreen({ balanceUsd, onBack, onSpendBalance, onToast }: A
     onToast('Ставка принята! Теперь ты лидер')
   }
 
-  function buyoutLot(id: string) {
+  async function buyoutLot(id: string) {
     const lot = listings.find((item) => item.id === id)
     if (!lot?.buyout) return
     if (balanceUsd < lot.buyout) {
       onToast('Недостаточно средств для выкупа')
       return
     }
-    if (!onSpendBalance(lot.buyout)) return
+    if (!(await onSpendBalance(lot.buyout))) return
     setPurchased((current) => [...current, id])
     setBids((current) => current.filter((bidId) => bidId !== id))
     setInventory((current) => [...current, { id: `bought-${lot.id}`, name: lot.name, type: lot.type, rank: lot.rank, rarity: lot.rarity, rarityScore: lot.rarityScore, art: lot.art }])

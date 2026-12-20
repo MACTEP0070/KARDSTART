@@ -9,6 +9,7 @@ export interface TelegramUser {
 }
 
 interface TelegramWebApp {
+  initData?: string
   ready: () => void
   expand: () => void
   initDataUnsafe?: {
@@ -26,6 +27,7 @@ declare global {
 
 export function useTelegram() {
   const [user, setUser] = useState<TelegramUser | null>(null)
+  const [initData, setInitData] = useState('')
 
   useEffect(() => {
     const webApp = window.Telegram?.WebApp
@@ -34,7 +36,8 @@ export function useTelegram() {
     webApp.ready()
     webApp.expand()
     setUser(webApp.initDataUnsafe?.user ?? null)
+    setInitData(webApp.initData ?? '')
   }, [])
 
-  return { user }
+  return { user, initData }
 }

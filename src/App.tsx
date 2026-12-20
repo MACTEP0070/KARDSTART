@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+import { useTonWallet } from '@tonconnect/ui-react'
 import { Icon } from './components/Icons'
 import { HomeScreen } from './components/HomeScreen'
 import { ProfileScreen } from './components/ProfileScreen'
@@ -21,7 +23,8 @@ const tabs: { id: GameTab; title: string; icon: 'home' | 'cases' | 'merge' | 'ba
 ]
 
 export default function App() {
-  const { user } = useTelegram()
+  const { user, initData } = useTelegram()
+  const connectedWallet = useTonWallet()
   const {
     state,
     navigate,
@@ -36,15 +39,24 @@ export default function App() {
     startMerge,
     finishMerge,
     claimMerge,
-  } = useGameStore()
+    bindWalletAddress,
+    placeBid,
+    recordRaidHit,
+  } = useGameStore(initData)
   const name = user?.first_name?.trim() || mockHome.player.name
   const activeTab = state.view === 'profile' ? 'home' : state.view
   const homeData = {
     ...mockHome,
     balanceUsd: state.balanceUsd,
+    currentLoginDay: state.loginDay,
     casesWaiting: state.unopenedChests,
     forgeFreeSlots: state.forgeSlots.filter((slot) => slot.status === 'free').length,
   }
+
+  useEffect(() => {
+    const address = connectedWallet?.account.address
+    if (address && address !== state.walletAddress) void bindWalletAddress(address)
+  }, [bindWalletAddress, connectedWallet?.account.address, state.walletAddress])
 
   return (
     <div className="app-shell mx-auto flex min-h-dvh max-w-md flex-col px-4 pt-3 sm:px-5">
@@ -57,15 +69,25 @@ export default function App() {
             onOpenProfile={() => navigate('profile')}
             title={mockHome.player.title}
             unopenedChests={state.unopenedChests}
+            walletAddress={state.walletAddress}
           />
         </div>
       )}
+
+      <div aria-live="polite" className={`mb-2 rounded-lg border px-2.5 py-1.5 text-[8px] leading-4 ${
+        state.backendStatus === 'connected'
+          ? 'border-emerald-300/10 bg-emerald-300/[0.04] text-emerald-200/75'
+          : state.backendStatus === 'connecting'
+            ? 'border-amber-200/10 bg-amber-200/[0.04] text-amber-100/70'
+            : 'border-violet-200/10 bg-violet-300/[0.035] text-violet-100/60'
+      }`}>{state.backendMessage}</div>
 
       <main className="relative flex-1">
         {state.view === 'profile' ? (
           <ProfileScreen
             avatarUrl={user?.photo_url || mockHome.player.avatarUrl}
             balanceUsd={state.balanceUsd}
+            walletAddress={state.walletAddress}
             email={state.email}
             modal={state.profileModal}
             name={name}
@@ -91,13 +113,16 @@ export default function App() {
         ) : state.view === 'auction' ? (
           <AuctionScreen
             balanceUsd={state.balanceUsd}
+            initialListings={state.auctionListings}
             onBack={() => navigate('home')}
+            onPlaceBid={placeBid}
             onSpendBalance={spendBalance}
             onToast={showToast}
           />
         ) : state.view === 'battle' ? (
           <BattleScreen
             onBack={() => navigate('home')}
+            onRecordRaidHit={recordRaidHit}
             onToast={showToast}
           />
         ) : state.view === 'cases' ? (

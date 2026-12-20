@@ -2,18 +2,40 @@ import { useCallback, useEffect, useReducer } from 'react'
 import { mockHome } from '../data/mockHome'
 import { mockCaseCounts, mockForgeSlots, mockPlayerInventory } from '../data/mockCasesAndMerge'
 import type { ForgeSlot, PlayerCard } from '../data/mockCasesAndMerge'
-import type { GameState, GameView, ProfileModalKey } from '../types/game'
+import { mockAuctionListings } from '../data/mockAuction'
+import {
+  claimLoginReward as claimRemoteLoginReward,
+  gameApiConfigured,
+  loadPlayerSession,
+  mapAuctionLots,
+  mapInventory,
+  openPlayerCases,
+  placeAuctionBid as placeRemoteAuctionBid,
+  recordRaidHit as recordRemoteRaidHit,
+  saveWalletAddress as saveRemoteWalletAddress,
+  saveSoundPreference as saveRemoteSoundPreference,
+  spendPlayerBalance,
+} from '../services/gameApi'
+import type { BackendStatus, GameState, GameView, ProfileModalKey } from '../types/game'
 
 type GameAction =
   | { type: 'navigate'; view: GameView }
   | { type: 'claim-login-reward'; day: number }
   | { type: 'show-toast'; message: string }
+  | { type: 'backend-status'; status: BackendStatus; message: string }
+  | { type: 'hydrate-profile'; profile: Awaited<ReturnType<typeof loadPlayerSession>>['profile']; inventory: PlayerCard[]; auctionListings: ReturnType<typeof mapAuctionLots> }
+  | { type: 'hydrate-case-counts'; counts: Record<string, number> }
+  | { type: 'wallet-address'; address: string }
+  | { type: 'set-sound'; enabled: boolean }
+  | { type: 'sync-balance'; balance: number }
+  | { type: 'sync-login-reward'; unopenedChests: number; claimedDays: number[] }
   | { type: 'spend-balance'; amount: number }
   | { type: 'toggle-sound' }
   | { type: 'open-profile-modal'; modal: ProfileModalKey }
   | { type: 'close-profile-modal' }
   | { type: 'bind-email'; email: string }
   | { type: 'open-cases'; caseId: string; amount: number; cost: number; drops: PlayerCard[] }
+  | { type: 'open-cases-server'; caseId: string; amount: number; balance: number; unopenedChests: number; caseQuantity: number; drops: PlayerCard[] }
   | { type: 'start-merge'; slotId: number; cardIds: string[]; result: PlayerCard; finishAt: number }
   | { type: 'finish-merge'; slotId: number }
   | { type: 'claim-merge'; slotId: number }
@@ -21,7 +43,7 @@ type GameAction =
 
 const SOUND_STORAGE_KEY = 'kardstart:sound-enabled'
 
-function createInitialState(): GameState {
+function createInitialState(initData: string): GameState {
   let soundEnabled = true
   if (typeof window !== 'undefined') {
     try {
@@ -33,10 +55,17 @@ function createInitialState(): GameState {
 
   return {
     view: 'home',
+    backendStatus: initData && gameApiConfigured ? 'connecting' : 'mock',
+    backendMessage: initData && gameApiConfigured
+      ? 'Подключаем защищённую синхронизацию…'
+      : 'Локальный демо-режим · настройте Telegram и Supabase для сохранения прогресса',
     balanceUsd: mockHome.balanceUsd,
+    walletAddress: null,
+    loginDay: mockHome.currentLoginDay,
     unopenedChests: mockHome.unopenedChests,
     caseCounts: { ...mockCaseCounts },
     inventory: [...mockPlayerInventory],
+    auctionListings: mockAuctionListings,
     forgeSlots: mockForgeSlots.map((slot) => ({ ...slot })),
     claimedLoginDays: [...mockHome.claimedLoginDays],
     toast: null,
@@ -66,6 +95,42 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       }
     case 'show-toast':
       return { ...state, toast: action.message }
+    case 'backend-status':
+      return {
+        ...state,
+        backendStatus: action.status,
+        backendMessage: action.message,
+        ...(action.status === 'connecting' || action.status === 'unavailable' ? { auctionListings: [] } : {}),
+      }
+    case 'hydrate-profile':
+      return {
+        ...state,
+        balanceUsd: Number(action.profile.balance_usd),
+        unopenedChests: action.profile.unopened_chests,
+        walletAddress: action.profile.wallet_address,
+        loginDay: action.profile.login_day,
+        claimedLoginDays: action.profile.claimed_days ?? [],
+        soundEnabled: action.profile.sound_enabled,
+        inventory: action.inventory,
+        auctionListings: action.auctionListings,
+        backendStatus: 'connected',
+        backendMessage: 'Профиль синхронизирован с Supabase',
+      }
+    case 'hydrate-case-counts':
+      return { ...state, caseCounts: action.counts }
+    case 'wallet-address':
+      return { ...state, walletAddress: action.address }
+    case 'set-sound':
+      return { ...state, soundEnabled: action.enabled }
+    case 'sync-balance':
+      return { ...state, balanceUsd: action.balance }
+    case 'sync-login-reward':
+      return {
+        ...state,
+        unopenedChests: action.unopenedChests,
+        claimedLoginDays: action.claimedDays,
+        toast: 'Награда получена! +1 сундук',
+      }
     case 'spend-balance':
       if (!Number.isFinite(action.amount) || action.amount <= 0 || state.balanceUsd < action.amount) return state
       return { ...state, balanceUsd: Number((state.balanceUsd - action.amount).toFixed(2)) }
@@ -105,6 +170,17 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         toast: `Открыто кейсов: ${action.amount}`,
       }
     }
+    case 'open-cases-server':
+      return {
+        ...state,
+        balanceUsd: action.balance,
+        unopenedChests: action.unopenedChests,
+        caseCounts: action.caseId === 'free'
+          ? state.caseCounts
+          : { ...state.caseCounts, [action.caseId]: action.caseQuantity },
+        inventory: [...action.drops, ...state.inventory],
+        toast: `Открыто кейсов: ${action.amount}`,
+      }
     case 'start-merge': {
       const slot = state.forgeSlots.find((item) => item.id === action.slotId)
       const selectedIds = new Set(action.cardIds)
@@ -159,8 +235,38 @@ function gameReducer(state: GameState, action: GameAction): GameState {
   }
 }
 
-export function useGameStore() {
-  const [state, dispatch] = useReducer(gameReducer, undefined, createInitialState)
+export function useGameStore(initData = '') {
+  const [state, dispatch] = useReducer(gameReducer, undefined, () => createInitialState(initData))
+
+  useEffect(() => {
+    if (!initData || !gameApiConfigured) return
+    let active = true
+    dispatch({ type: 'backend-status', status: 'connecting', message: 'Подключаем защищённую синхронизацию…' })
+    void loadPlayerSession(initData)
+      .then((session) => {
+        if (!active) return
+        dispatch({
+          type: 'hydrate-profile',
+          profile: session.profile,
+          inventory: mapInventory(session.cards),
+          auctionListings: mapAuctionLots(session.auctionLots, session.profile.tg_id),
+        })
+        dispatch({
+          type: 'hydrate-case-counts',
+          counts: Object.fromEntries(session.caseCounts.map((entry) => [entry.case_id, entry.quantity])),
+        })
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        console.error('Could not synchronize the player profile.', error)
+        dispatch({
+          type: 'backend-status',
+          status: 'unavailable',
+          message: 'Серверная синхронизация недоступна · игровые операции отключены',
+        })
+      })
+    return () => { active = false }
+  }, [initData])
 
   useEffect(() => {
     try {
@@ -178,27 +284,103 @@ export function useGameStore() {
   }, [state.toast])
 
   const navigate = useCallback((view: GameView) => dispatch({ type: 'navigate', view }), [])
-  const claimLoginReward = useCallback((day: number) => {
-    dispatch({ type: 'claim-login-reward', day })
-  }, [])
   const showToast = useCallback((message: string) => {
     dispatch({ type: 'show-toast', message })
   }, [])
-  const spendBalance = useCallback((amount: number) => {
+  const claimLoginReward = useCallback(async (day: number) => {
+    if (state.backendStatus === 'connecting' || state.backendStatus === 'unavailable') {
+      showToast('Синхронизация недоступна. Попробуй позже.')
+      return
+    }
+    if (state.backendStatus === 'connected' && initData) {
+      try {
+        const result = await claimRemoteLoginReward(initData, day)
+        dispatch({
+          type: 'sync-login-reward',
+          unopenedChests: result.unopened_chests,
+          claimedDays: result.claimed_days,
+        })
+      } catch (error) {
+        console.error('Could not claim the login reward.', error)
+        dispatch({ type: 'backend-status', status: 'unavailable', message: 'Серверная синхронизация недоступна · игровые операции отключены' })
+        showToast('Не удалось получить награду. Попробуй позже.')
+      }
+      return
+    }
+    dispatch({ type: 'claim-login-reward', day })
+  }, [initData, showToast, state.backendStatus])
+  const spendBalance = useCallback(async (amount: number) => {
     if (!Number.isFinite(amount) || amount <= 0 || state.balanceUsd < amount) {
       showToast('Недостаточно средств')
       return false
     }
+    if (state.backendStatus === 'connecting' || state.backendStatus === 'unavailable') {
+      showToast('Серверная синхронизация недоступна')
+      return false
+    }
+    if (state.backendStatus === 'connected' && initData) {
+      try {
+        const result = await spendPlayerBalance(initData, amount)
+        dispatch({ type: 'sync-balance', balance: result.balanceUsd })
+        return true
+      } catch (error) {
+        console.error('Could not spend the player balance.', error)
+        dispatch({ type: 'backend-status', status: 'unavailable', message: 'Серверная синхронизация недоступна · игровые операции отключены' })
+        showToast('Платёж не прошёл. Попробуй позже.')
+        return false
+      }
+    }
     dispatch({ type: 'spend-balance', amount })
     return true
-  }, [showToast, state.balanceUsd])
-  const toggleSound = useCallback(() => dispatch({ type: 'toggle-sound' }), [])
+  }, [initData, showToast, state.backendStatus, state.balanceUsd])
+  const bindWalletAddress = useCallback(async (address: string) => {
+    if (!address || address === state.walletAddress) return
+    if (state.backendStatus === 'connecting') return
+    if (state.backendStatus === 'unavailable') {
+      showToast('Не удалось сохранить TON-кошелёк на сервере')
+      return
+    }
+    if (state.backendStatus === 'connected' && initData) {
+      try {
+        await saveRemoteWalletAddress(initData, address)
+      } catch (error) {
+        console.error('Could not save the TON wallet address.', error)
+        dispatch({ type: 'backend-status', status: 'unavailable', message: 'Серверная синхронизация недоступна · игровые операции отключены' })
+        showToast('Не удалось сохранить TON-кошелёк')
+        return
+      }
+    }
+    dispatch({ type: 'wallet-address', address })
+  }, [initData, showToast, state.backendStatus, state.walletAddress])
+  const toggleSound = useCallback(async () => {
+    const enabled = !state.soundEnabled
+    if (state.backendStatus === 'connecting' || state.backendStatus === 'unavailable') {
+      showToast('Синхронизация настроек недоступна')
+      return
+    }
+    if (state.backendStatus === 'connected' && initData) {
+      try {
+        await saveRemoteSoundPreference(initData, enabled)
+        dispatch({ type: 'set-sound', enabled })
+      } catch (error) {
+        console.error('Could not save the sound preference to the server.', error)
+        dispatch({ type: 'backend-status', status: 'unavailable', message: 'Серверная синхронизация недоступна · игровые операции отключены' })
+        showToast('Не удалось сохранить настройку звука')
+      }
+      return
+    }
+    dispatch({ type: 'toggle-sound' })
+  }, [initData, showToast, state.backendStatus, state.soundEnabled])
   const openProfileModal = useCallback((modal: ProfileModalKey) => {
     dispatch({ type: 'open-profile-modal', modal })
   }, [])
   const closeProfileModal = useCallback(() => dispatch({ type: 'close-profile-modal' }), [])
   const bindEmail = useCallback((email: string) => dispatch({ type: 'bind-email', email }), [])
-  const openCases = useCallback((caseId: string, amount: number, drops: PlayerCard[], cost: number) => {
+  const openCases = useCallback(async (caseId: string, amount: number, drops: PlayerCard[], cost: number) => {
+    if (state.backendStatus === 'connecting' || state.backendStatus === 'unavailable') {
+      showToast('Серверная синхронизация недоступна')
+      return false
+    }
     const available = caseId === 'free'
       ? state.unopenedChests
       : state.caseCounts[caseId] ?? 0
@@ -210,9 +392,32 @@ export function useGameStore() {
       showToast('Недостаточно средств')
       return false
     }
-    dispatch({ type: 'open-cases', caseId, amount, drops, cost })
+    if (state.backendStatus === 'connected' && initData) {
+      try {
+        const result = await openPlayerCases(initData, caseId, amount)
+        dispatch({
+          type: 'open-cases-server',
+          caseId,
+          amount,
+          balance: Number(result.balance_usd),
+          unopenedChests: result.unopened_chests,
+          caseQuantity: result.case_quantity,
+          drops: mapInventory(result.cards),
+        })
+        return true
+      } catch (error) {
+        console.error('Could not open cases on the server.', error)
+        showToast('Не удалось открыть кейс. Проверь баланс и попробуй снова.')
+        return false
+      }
+    }
+    if (cost > 0) {
+      const spendResult = await spendBalance(cost)
+      if (!spendResult) return false
+    }
+    dispatch({ type: 'open-cases', caseId, amount, drops, cost: 0 })
     return true
-  }, [showToast, state.balanceUsd, state.caseCounts, state.unopenedChests])
+  }, [showToast, spendBalance, state.backendStatus, state.balanceUsd, state.caseCounts, state.unopenedChests])
   const startMerge = useCallback((slotId: number, cardIds: string[], result: PlayerCard, durationSeconds: number) => {
     const slot = state.forgeSlots.find((item) => item.id === slotId)
     if (!slot || slot.status !== 'free') {
@@ -234,6 +439,24 @@ export function useGameStore() {
   }, [showToast, state.forgeSlots, state.inventory])
   const finishMerge = useCallback((slotId: number) => dispatch({ type: 'finish-merge', slotId }), [])
   const claimMerge = useCallback((slotId: number) => dispatch({ type: 'claim-merge', slotId }), [])
+  const placeBid = useCallback(async (lotId: string, bidAmount: number) => {
+    if (state.backendStatus === 'connecting' || state.backendStatus === 'unavailable') return false
+    if (state.backendStatus === 'connected' && initData) {
+      try {
+        await placeRemoteAuctionBid(initData, lotId, bidAmount)
+      } catch (error) {
+        console.error('Could not place an auction bid.', error)
+        showToast('Ставка не прошла')
+        return false
+      }
+    }
+    return true
+  }, [initData, showToast, state.backendStatus])
+  const recordRaidHit = useCallback(async () => {
+    if (state.backendStatus === 'mock') return null
+    if (state.backendStatus !== 'connected' || !initData) throw new Error('Raid is unavailable while the server is disconnected.')
+    return recordRemoteRaidHit(initData)
+  }, [initData, state.backendStatus])
 
   return {
     state,
@@ -241,6 +464,7 @@ export function useGameStore() {
     claimLoginReward,
     showToast,
     spendBalance,
+    bindWalletAddress,
     toggleSound,
     openProfileModal,
     closeProfileModal,
@@ -249,5 +473,7 @@ export function useGameStore() {
     startMerge,
     finishMerge,
     claimMerge,
+    placeBid,
+    recordRaidHit,
   }
 }

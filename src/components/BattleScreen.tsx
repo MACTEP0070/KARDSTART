@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { mockBattle, mockBattleHeroes, mockCampaignStages, mockExpeditionLocations, mockRaidLeaders, mockRaidLog } from '../data/mockBattle'
 import type { BattleHero, BattleMode, ExpeditionLocation, RaidLogEntry } from '../data/mockBattle'
+import type { RaidHitResult } from '../services/gameApi'
 import { useCountdown } from '../hooks/useCountdown'
 import { Icon } from './Icons'
 
@@ -11,6 +12,7 @@ type BattleResult = 'running' | 'won' | 'lost' | null
 
 interface BattleScreenProps {
   onBack: () => void
+  onRecordRaidHit: () => Promise<RaidHitResult | null>
   onToast: (message: string) => void
 }
 
@@ -80,7 +82,7 @@ function SectionTitle({ children, trailing }: { children: string; trailing?: Rea
   )
 }
 
-export function BattleScreen({ onBack, onToast }: BattleScreenProps) {
+export function BattleScreen({ onBack, onRecordRaidHit, onToast }: BattleScreenProps) {
   const [mode, setMode] = useState<BattleMode>('campaign')
   const [page, setPage] = useState<BattlePage>('main')
   const [raidTab, setRaidTab] = useState<RaidTab>('raid')
@@ -169,14 +171,24 @@ export function BattleScreen({ onBack, onToast }: BattleScreenProps) {
     setBattleContext(null)
   }
 
-  function hitRaidBoss() {
+  async function hitRaidBoss() {
     if (raidHits >= mockBattle.raid.hitsPerWeek) {
       onToast('Все удары на эту неделю потрачены')
       return
     }
-    const damage = mockBattle.raid.playerDamage * (bandReady ? 2 : 1)
+    let remoteResult: RaidHitResult | null
+    try {
+      remoteResult = await onRecordRaidHit()
+    } catch (error) {
+      console.error('Could not register raid hit.', error)
+      onToast('Не удалось ударить босса. Попробуй позже.')
+      return
+    }
+    const damage = remoteResult?.damage ?? mockBattle.raid.playerDamage * (bandReady ? 2 : 1)
     setRaidHits((current) => current + 1)
-    setRaidHp((current) => Math.max(0, current - damage))
+    setRaidHp(remoteResult
+      ? remoteResult.hp_current
+      : (current) => Math.max(0, current - damage))
     setRaidLog((current) => [
       { player: 'ХАРОН.', title: bandReady ? 'Удар банды ×2' : 'Удар отряда', damage: damage.toLocaleString('ru-RU'), time: 'только что' },
       ...current,

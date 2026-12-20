@@ -11,6 +11,7 @@ interface ProfileScreenProps {
   username?: string
   telegramUserId?: number
   balanceUsd: number
+  walletAddress: string | null
   email: string | null
   soundEnabled: boolean
   modal: ProfileModalKey | null
@@ -57,6 +58,7 @@ export function ProfileScreen({
   username,
   telegramUserId,
   balanceUsd,
+  walletAddress,
   email,
   soundEnabled,
   modal,
@@ -235,7 +237,11 @@ export function ProfileScreen({
           <div className="min-w-0 flex-1">
             <h2 className="text-[9px] font-extrabold tracking-wide text-white">КОШЕЛЁК TON</h2>
             <p className="mt-1 truncate text-[8px] text-slate-400">
-              {wallet ? `${wallet.account.address.slice(0, 6)}…${wallet.account.address.slice(-4)}` : 'Кошелёк не подключён'}
+              {wallet
+                ? `${wallet.account.address.slice(0, 6)}…${wallet.account.address.slice(-4)}`
+                : walletAddress
+                  ? `Сохранён: ${walletAddress.slice(0, 6)}…${walletAddress.slice(-4)}`
+                  : 'Кошелёк не подключён'}
             </p>
           </div>
         </div>

@@ -1,5 +1,7 @@
 import type { ForgeSlot, PlayerCard } from '../data/mockCasesAndMerge'
+import type { AuctionListing } from '../data/mockAuction'
 
+export type BackendStatus = 'mock' | 'connecting' | 'connected' | 'unavailable'
 export type GameTab = 'home' | 'cases' | 'merge' | 'battle' | 'auction'
 export type GameView = GameTab | 'profile'
 export type ProfileSectionKey =
@@ -66,10 +68,15 @@ export interface HomeMockData {
 
 export interface GameState {
   view: GameView
+  backendStatus: BackendStatus
+  backendMessage: string
   balanceUsd: number
+  walletAddress: string | null
+  loginDay: number
   unopenedChests: number
   caseCounts: Record<string, number>
   inventory: PlayerCard[]
+  auctionListings: AuctionListing[]
   forgeSlots: ForgeSlot[]
   claimedLoginDays: number[]
   toast: string | null

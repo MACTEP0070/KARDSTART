@@ -7,6 +7,7 @@ interface TopBarProps {
   avatarUrl?: string
   unopenedChests: number
   balanceUsd: number
+  walletAddress: string | null
   onOpenProfile: () => void
 }
 
@@ -16,6 +17,7 @@ export function TopBar({
   avatarUrl,
   unopenedChests,
   balanceUsd,
+  walletAddress,
   onOpenProfile,
 }: TopBarProps) {
   const [tonConnectUI] = useTonConnectUI()
@@ -57,7 +59,7 @@ export function TopBar({
           ${balanceUsd.toFixed(2)} <span className="text-emerald-100">+</span>
         </button>
         <button
-          aria-label="Подключить TON-кошелёк"
+          aria-label={walletAddress ? `TON-кошелёк ${walletAddress}` : 'Подключить TON-кошелёк'}
           className="flex size-8 items-center justify-center rounded-xl border border-violet-200/15 bg-violet-300/[0.08] text-violet-100 transition hover:bg-violet-300/15"
           onClick={() => void tonConnectUI.openModal()}
           type="button"

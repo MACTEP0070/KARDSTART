@@ -9,7 +9,7 @@ interface CasesScreenProps {
   inventory: PlayerCard[]
   unopenedChests: number
   onBack: () => void
-  onOpenCases: (caseId: string, amount: number, drops: PlayerCard[], cost: number) => boolean
+  onOpenCases: (caseId: string, amount: number, drops: PlayerCard[], cost: number) => Promise<boolean>
 }
 
 const rarityColors: Record<CardRarity, string> = {
@@ -126,11 +126,11 @@ export function CasesScreen({
 }: CasesScreenProps) {
   const [drops, setDrops] = useState<PlayerCard[] | null>(null)
 
-  function openCase(caseDefinition: CaseDefinition, amount: number, available: number) {
+  async function openCase(caseDefinition: CaseDefinition, amount: number, available: number) {
     const cost = Number((caseDefinition.price * amount).toFixed(2))
     if (available < amount || balanceUsd < cost) return
     const rewards = openMockCards(caseDefinition, amount)
-    if (onOpenCases(caseDefinition.id, amount, rewards, cost)) setDrops(rewards)
+    if (await onOpenCases(caseDefinition.id, amount, rewards, cost)) setDrops(rewards)
   }
 
   return (
