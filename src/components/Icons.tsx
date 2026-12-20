@@ -15,6 +15,12 @@ type IconName =
   | 'snowflake'
   | 'anvil'
   | 'back'
+  | 'copy'
+  | 'mail'
+  | 'telegram'
+  | 'volume'
+  | 'chevron'
+  | 'close'
 
 const paths: Record<IconName, ReactNode> = {
   home: <><path d="m3 10 9-7 9 7" /><path d="M5 9v11h14V9M9 20v-6h6v6" /></>,
@@ -31,6 +37,12 @@ const paths: Record<IconName, ReactNode> = {
   snowflake: <><path d="M12 2v20M4 6l16 12M4 18 20 6" /><path d="m9 5 3-3 3 3M9 19l3 3 3-3M4 10l-1-4 4 1M17 17l4 1-1-4M7 17l-4 1 1-4M17 7l4-1-1 4" /></>,
   anvil: <><path d="M3 9h7l3 3-2 2H8l-1 4h11l1-4h-3l-3-3 3-2h5V5H8L6 7H3z" /><path d="M9 18v2M17 18v2" /></>,
   back: <><path d="m15 18-6-6 6-6" /><path d="M9 12h12" /></>,
+  copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
+  mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></>,
+  telegram: <><path d="m21 4-4 16-6-5-3 3v-5l9-8-12 7-4-1 20-7Z" /></>,
+  volume: <><path d="M4 10v4h4l5 4V6l-5 4H4Z" /><path d="M17 9a5 5 0 0 1 0 6M19 6a9 9 0 0 1 0 12" /></>,
+  chevron: <path d="m9 18 6-6-6-6" />,
+  close: <><path d="m6 6 12 12M18 6 6 18" /></>,
 }
 
 export function Icon({ name, ...props }: SVGProps<SVGSVGElement> & { name: IconName }) {

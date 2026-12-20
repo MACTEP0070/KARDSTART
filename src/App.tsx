@@ -26,30 +26,52 @@ const placeholderContent = {
 
 export default function App() {
   const { user } = useTelegram()
-  const { state, navigate, claimLoginReward, showToast } = useGameStore()
+  const {
+    state,
+    navigate,
+    claimLoginReward,
+    showToast,
+    toggleSound,
+    openProfileModal,
+    closeProfileModal,
+    bindEmail,
+  } = useGameStore()
   const name = user?.first_name?.trim() || mockHome.player.name
   const activeTab = state.view === 'profile' ? 'home' : state.view
 
   return (
     <div className="app-shell mx-auto flex min-h-dvh max-w-md flex-col px-4 pt-3 sm:px-5">
-      <div className="mb-3">
-        <TopBar
-          avatarUrl={user?.photo_url || mockHome.player.avatarUrl}
-          balanceUsd={mockHome.balanceUsd}
-          name={name}
-          onOpenProfile={() => navigate('profile')}
-          title={mockHome.player.title}
-          unopenedChests={state.unopenedChests}
-        />
-      </div>
+      {state.view !== 'profile' && (
+        <div className="mb-3">
+          <TopBar
+            avatarUrl={user?.photo_url || mockHome.player.avatarUrl}
+            balanceUsd={mockHome.balanceUsd}
+            name={name}
+            onOpenProfile={() => navigate('profile')}
+            title={mockHome.player.title}
+            unopenedChests={state.unopenedChests}
+          />
+        </div>
+      )}
 
       <main className="relative flex-1">
         {state.view === 'profile' ? (
           <ProfileScreen
             avatarUrl={user?.photo_url || mockHome.player.avatarUrl}
+            balanceUsd={mockHome.balanceUsd}
+            email={state.email}
+            modal={state.profileModal}
             name={name}
             onBack={() => navigate('home')}
+            onBindEmail={bindEmail}
+            onCloseModal={closeProfileModal}
+            onOpenModal={openProfileModal}
+            onToast={showToast}
             title={mockHome.player.title}
+            onToggleSound={toggleSound}
+            soundEnabled={state.soundEnabled}
+            telegramUserId={user?.id}
+            username={user?.username}
           />
         ) : state.view === 'home' ? (
           <HomeScreen

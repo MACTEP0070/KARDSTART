@@ -1,5 +1,20 @@
 export type GameTab = 'home' | 'cases' | 'merge' | 'battle' | 'auction'
 export type GameView = GameTab | 'profile'
+export type ProfileSectionKey =
+  | 'style'
+  | 'language'
+  | 'support'
+  | 'terms'
+  | 'privacy'
+  | 'disclaimer'
+  | 'refunds'
+export type ProfileModalKey = ProfileSectionKey | 'email'
+
+export interface ProfileInfoSection {
+  key: ProfileSectionKey
+  title: string
+  body: string
+}
 
 export interface PlayerMock {
   name: string
@@ -52,4 +67,7 @@ export interface GameState {
   unopenedChests: number
   claimedLoginDays: number[]
   toast: string | null
+  soundEnabled: boolean
+  email: string | null
+  profileModal: ProfileModalKey | null
 }
